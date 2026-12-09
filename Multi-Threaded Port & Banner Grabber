@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""
+Multi-Threaded TCP Port & Service Banner Grabber
+Author: Elijah Berg
+Note: For authorized lab environments and educational security audits only.
+"""
+
+import socket
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+
+def scan_port(target: str, port: int, timeout: float = 1.0) -> tuple[int, str] | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            if s.connect_ex((target, port)) == 0:
+                try:
+                    # Attempt to grab service banner
+                    s.sendall(b"HEAD / HTTP/1.0\r\n\r\n")
+                    banner = s.recv(256).decode("utf-8", errors="ignore").strip().splitlines()[0]
+                except Exception:
+                    banner = "Open (No banner returned)"
+                return (port, banner)
+    except Exception:
+        pass
+    return None
+
+def run_scan(target: str, start_port: int, end_port: int) -> None:
+    print(f"[*] Scanning {target} (Ports {start_port}-{end_port})...")
+    ports = range(start_port, end_port + 1)
+
+    with ThreadPoolExecutor(max_workers=100) as executor:
+        results = executor.map(lambda p: scan_port(target, p), ports)
+
+    open_ports = [r for r in results if r is not None]
+    print(f"\n[+] Scan Complete. Found {len(open_ports)} open port(s):")
+    for port, banner in sorted(open_ports):
+        print(f"  Port {port:<5}/tcp  |  {banner[:60]}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Authorized TCP Port & Banner Scanner")
+    parser.add_argument("target", help="Target IP or hostname (e.g., 127.0.0.1)")
+    parser.add_argument("--ports", default="1-1024", help="Port range, e.g. 20-1024")
+    args = parser.parse_args()
+
+    start, end = map(int, args.ports.split("-"))
+    run_scan(args.target, start, end)
