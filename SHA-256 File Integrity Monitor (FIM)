@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""
+SHA-256 File Integrity Monitor (FIM)
+Author: Elijah Berg
+Description: Computes SHA-256 digests of files in a target directory to detect
+unauthorized additions, deletions, or modifications against a trusted baseline.
+"""
+
+import hashlib
+import json
+import argparse
+from pathlib import Path
+
+BASELINE_FILE = Path("fim_baseline.json")
+
+def sha256_file(filepath: Path) -> str:
+    h = hashlib.sha256()
+    with filepath.open("rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def build_baseline(target_dir: Path) -> dict[str, str]:
+    hashes = {}
+    for path in target_dir.rglob("*"):
+        if path.is_file():
+            try:
+                hashes[str(path)] = sha256_file(path)
+            except PermissionError:
+                print(f"[!] Skipped (Permission Denied): {path}")
+    return hashes
+
+def verify_integrity(target_dir: Path) -> None:
+    if not BASELINE_FILE.exists():
+        print("[Error] Baseline not found. Run with --init first.")
+        return
+
+    baseline = json.loads(BASELINE_FILE.read_text())
+    current = build_baseline(target_dir)
+
+    modified = [f for f in current if f in baseline and current[f] != baseline[f]]
+    added = [f for f in current if f not in baseline]
+    deleted = [f for f in baseline if f not in current]
+
+    print("=== FILE INTEGRITY AUDIT REPORT ===")
+    print(f"Modified Files : {len(modified)}")
+    for f in modified: print(f"  [MODIFIED] {f}")
+    print(f"Added Files    : {len(added)}")
+    for f in added: print(f"  [ADDED]    {f}")
+    print(f"Deleted Files  : {len(deleted)}")
+    for f in deleted: print(f"  [DELETED]  {f}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="SHA-256 File Integrity Monitor")
+    parser.add_argument("directory", help="Directory to monitor")
+    parser.add_argument("--init", action="store_true", help="Create new baseline")
+    args = parser.parse_args()
+
+    target = Path(args.directory)
+    if args.init:
+        data = build_baseline(target)
+        BASELINE_FILE.write_text(json.dumps(data, indent=2))
+        print(f"[+] Baseline saved for {len(data)} files in {BASELINE_FILE}")
+    else:
+        verify_integrity(target)
