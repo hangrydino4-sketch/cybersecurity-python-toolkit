@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""
+Linux SSH Brute-Force & Auth Sentinel
+Author: Elijah Berg
+Description: Parses /var/log/auth.log for failed SSH login attempts,
+aggregates offending IP addresses, and alerts when thresholds are exceeded.
+"""
+
+import re
+import argparse
+from collections import Counter
+from pathlib import Path
+
+FAILED_SSH_PATTERN = re.compile(
+    r"Failed password for (?:invalid user )?(?P<user>\S+) from (?P<ip>\d+\.\d+\.\d+\.\d+)"
+)
+
+def scan_auth_log(log_path: Path, threshold: int) -> None:
+    if not log_path.exists():
+        print(f"[Error] Log file not found: {log_path}")
+        return
+
+    ip_counter = Counter()
+    targeted_users = Counter()
+
+    with log_path.open("r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            match = FAILED_SSH_PATTERN.search(line)
+            if match:
+                ip_counter[match.group("ip")] += 1
+                targeted_users[match.group("user")] += 1
+
+    print(f"=== SSH AUTH LOG AUDIT ({log_path}) ===")
+    print(f"Total Failed Attempts: {sum(ip_counter.values())}\n")
+
+    print(f"[!] IPs Exceeding Threshold ({threshold}+ failures):")
+    flagged = False
+    for ip, count in ip_counter.most_common():
+        if count >= threshold:
+            flagged = True
+            print(f"  -> {ip:<16} | {count} failed attempts (Suggest: ufw deny from {ip})")
+
+    if not flagged:
+        print("  No IPs exceeded the brute-force threshold.")
+
+    print("\n[+] Top Targeted Usernames:")
+    for user, count in targeted_users.most_common(5):
+        print(f"  - {user}: {count}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Linux SSH Log Analyzer")
+    parser.add_argument("--log", default="/var/log/auth.log", help="Path to auth.log")
+    parser.add_argument("--threshold", type=int, default=5, help="Alert threshold")
+    args = parser.parse_args()
+    scan_auth_log(Path(args.log), args.threshold)
